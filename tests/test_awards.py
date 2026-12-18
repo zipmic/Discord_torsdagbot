@@ -829,6 +829,10 @@ async def test_year_review():
             check("samlet tid 15t (2025 tæller ikke med)", r.total_seconds == 15 * 3600)
             check("mest samlet tid = U1 (6t)", [x.user_id for x in r.most_time] == [1])
             check("flest torsdagsbarer = U2 (3)", [x.user_id for x in r.most_nights] == [2])
+            check("hovedlisten efter samlet tid starter med U1",
+                  [x.user_id for x in r.top_total][0] == 1
+                  and [x.total_seconds for x in r.top_total] == sorted(
+                      (x.total_seconds for x in r.top_total), reverse=True))
             check("leaderboard efter gennemsnit: U1, U3, U2",
                   [x.user_id for x in r.top_average] == [1, 3, 2])
             check("årets bedste aften = 14/5", r.best_night.bar_date == "2026-05-14")
@@ -846,8 +850,14 @@ async def test_year_review():
             check("embed-titel nævner 2026", "2026" in embed.title)
             check("beskrivelsen nævner 3 torsdagsbarer og 2 aflyst",
                   "3 torsdagsbarer" in embed.description and "2 aflyst" in embed.description)
-            check("leaderboard-feltet har medaljer",
-                  felter["🏆 Årets leaderboard (gennemsnit)"].startswith("🥇 U1"))
+            check("hovedleaderboardet er samlet tid med medaljer",
+                  felter["🏆 Årets leaderboard (samlet tid)"].startswith("🥇 U1 — **6t"))
+            check("gennemsnit vises som sekundær liste",
+                  felter["📊 Bedste gennemsnit"].startswith("**1.** U1")
+                  and "pr. gang" in felter["📊 Bedste gennemsnit"])
+            navne = [f.name for f in embed.fields]
+            check("samlet tid står før gennemsnit",
+                  navne.index("🏆 Årets leaderboard (samlet tid)") < navne.index("📊 Bedste gennemsnit"))
             check("bedste aften vises", "14. maj" in felter["🌟 Årets bedste aften"])
             check("flest torsdagsbarer vises med enhed",
                   felter["🍻 Flest torsdagsbarer"] == "U2 — 3 torsdagsbarer")

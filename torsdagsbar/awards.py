@@ -375,6 +375,7 @@ class YearReview:
     cancelled: int = 0                   # aflyste torsdage
     participants: int = 0
     total_seconds: int = 0
+    top_total: list[LeaderboardRow] = field(default_factory=list)     # hovedlisten
     top_average: list[LeaderboardRow] = field(default_factory=list)
     most_time: list[LeaderboardRow] = field(default_factory=list)     # delt ved lige
     most_nights: list[LeaderboardRow] = field(default_factory=list)   # delt ved lige
@@ -422,6 +423,7 @@ def compute_year_review(
     alle = engine.leaderboard("tid", start, end, limit=None)
     review.participants = len(alle)
     review.total_seconds = sum(r.total_seconds for r in alle)
+    review.top_total = alle[:top_n]
     review.most_time = _top_rows(alle, lambda r: r.total_seconds)
     review.most_nights = _top_rows(alle, lambda r: r.nights)
 
