@@ -762,6 +762,18 @@ def _kort_dato(bar_date: str) -> str:
     return f"{UGEDAGE[d.weekday()]} den {d.day}. {MÅNEDER[d.month - 1]}"
 
 
+def _liste_felt(linjer: list[str], grænse: int = 1024) -> str:
+    """Saml linjer til et embed-felt; afkort med "… og N flere" hvis Discords grænse nås."""
+    tekst = "\n".join(linjer)
+    if len(tekst) <= grænse:
+        return tekst
+    for antal in range(len(linjer) - 1, 0, -1):
+        tekst = "\n".join(linjer[:antal]) + f"\n… og {len(linjer) - antal} flere"
+        if len(tekst) <= grænse:
+            return tekst
+    return linjer[0][:grænse]
+
+
 def year_review_embed(review: YearReview, name_of: NameResolver) -> discord.Embed:
     """Årets endelige resultater som én embed."""
     embed = discord.Embed(
@@ -785,31 +797,34 @@ def year_review_embed(review: YearReview, name_of: NameResolver) -> discord.Embe
         beskrivelse += f" · {review.cancelled} aflyst"
     embed.description = beskrivelse + "\n\nTak for i år – vi ses i baren igen til næste år! 🍻"
 
+    def _gange(n: int) -> str:
+        return f"{n} {'torsdagsbar' if n == 1 else 'torsdagsbarer'}"
+
+    if review.top_total:
+        linjer = []
+        for i, row in enumerate(review.top_total):
+            plads = MEDALJER[i] if i < len(MEDALJER) else f"**{i + 1}.**"
+            linjer.append(
+                f"{plads} {name_of(row.user_id)} — **{fmt_duration(row.total_seconds, kort=True)}**"
+                f" · {_gange(row.nights)}"
+            )
+        embed.add_field(name="🏆 Årets leaderboard (samlet tid)", value=_liste_felt(linjer), inline=False)
+
     if review.top_average:
         linjer = []
         for i, row in enumerate(review.top_average):
-            plads = MEDALJER[i] if i < len(MEDALJER) else f"**{i + 1}.**"
-            gange = "torsdagsbar" if row.nights == 1 else "torsdagsbarer"
             linjer.append(
-                f"{plads} {name_of(row.user_id)} — {fmt_duration(row.average_seconds, kort=True)}"
-                f" pr. gang · {row.nights} {gange}"
+                f"**{i + 1}.** {name_of(row.user_id)} — {fmt_duration(row.average_seconds, kort=True)}"
+                f" pr. gang · {_gange(row.nights)}"
             )
-        embed.add_field(name="🏆 Årets leaderboard (gennemsnit)", value="\n".join(linjer), inline=False)
+        embed.add_field(name="📊 Bedste gennemsnit", value=_liste_felt(linjer), inline=False)
 
-    if review.most_time:
-        embed.add_field(
-            name="⏱️ Mest samlet tid",
-            value=f"{_names([r.user_id for r in review.most_time], name_of)} — "
-                  f"{fmt_duration(review.most_time[0].total_seconds)}",
-            inline=True,
-        )
     if review.most_nights:
         embed.add_field(
             name="🍻 Flest torsdagsbarer",
             value=f"{_names([r.user_id for r in review.most_nights], name_of)} — "
-                  f"{review.most_nights[0].nights} "
-                  f"{'torsdagsbar' if review.most_nights[0].nights == 1 else 'torsdagsbarer'}",
-            inline=True,
+                  f"{_gange(review.most_nights[0].nights)}",
+            inline=False,
         )
 
     if review.best_night is not None:
