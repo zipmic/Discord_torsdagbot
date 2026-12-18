@@ -25,6 +25,7 @@ from .awards import (
     AwardRules,
     AwardTally,
     compute_night_awards,
+    compute_year_review,
     earned_badges,
     tally_for_user,
     typical_arrival_minutes,
@@ -118,6 +119,18 @@ class TorsdagsbarModule:
             "Torsdagsbar: afstemningen for %s registreret (%s, besked %s).",
             bar_date.isoformat(), mode, message_id,
         )
+
+    async def cancelled_poll_bar_date(self, now: datetime) -> Optional[date]:
+        """Torsdagen en afstemning sendt nu handler om – hvis den er aflyst.
+
+        Hovedbotten bruger det til at springe ugens afstemning over, når en
+        admin har aflyst torsdagen (fx juleaften). None = ikke aflyst.
+        """
+        bar_date = self.schedule.poll_bar_date(now)
+        night = await asyncio.to_thread(self.db.get_night, bar_date.isoformat())
+        if night is not None and night.cancelled:
+            return bar_date
+        return None
 
     async def on_button_vote(self, user_id: int, option_key: str, now: datetime) -> None:
         """En bruger trykkede på en knap i afstemningen."""
@@ -481,6 +494,66 @@ class TorsdagsbarModule:
             return
         await self.send_summary(bar_date, force=False)
 
+    async def _summary_channel(self):
+        """Opsummeringskanalen, eller None (fejlen logges)."""
+        channel = self.client.get_channel(self.config.summary_channel_id)
+        if channel is None:
+            try:
+                channel = await self.client.fetch_channel(self.config.summary_channel_id)
+            except discord.HTTPException as exc:
+                log.error("Torsdagsbar: kunne ikke finde opsummeringskanalen %s: %s",
+                          self.config.summary_channel_id, exc)
+                return None
+        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+            log.error("Torsdagsbar: opsummeringskanalen %s er ikke en tekstkanal.",
+                      self.config.summary_channel_id)
+            return None
+        return channel
+
+    # -- årsopsummering -----------------------------------------------------
+    def default_review_year(self, engine: Engine) -> int:
+        """Året en årsopsummering uden år:ÅÅÅÅ handler om.
+
+        Indeværende år, hvis der har været torsdagsbar i år; ellers sidste år,
+        så kommandoen også giver mening i starten af januar.
+        """
+        today = self.tracker.now().date()
+        if engine.dates_in_period(f"{today.year}-01-01", today.isoformat()):
+            return today.year
+        return today.year - 1
+
+    async def build_year_review(self, year: Optional[int] = None):
+        """(år, embed) med årets endelige resultater."""
+        engine = await self.build_engine()
+        if year is None:
+            year = self.default_review_year(engine)
+        votes_by_night = await asyncio.to_thread(
+            self.db.load_votes, f"{year}-01-01", f"{year}-12-31", None
+        )
+        review = compute_year_review(
+            engine, year, votes_by_night, self.vote_options,
+            self.schedule, self.award_rules,
+        )
+        return year, fmt.year_review_embed(review, self.name_of)
+
+    async def send_year_review(self, year: Optional[int] = None) -> Optional[int]:
+        """Post årsopsummeringen i opsummeringskanalen. Returnerer året, eller
+        None hvis den ikke kunne sendes."""
+        channel = await self._summary_channel()
+        if channel is None:
+            return None
+        year, embed = await self.build_year_review(year)
+        try:
+            await channel.send(embed=embed)
+        except discord.Forbidden:
+            log.error("Torsdagsbar: mangler rettigheder til at skrive i opsummeringskanalen.")
+            return None
+        except discord.HTTPException as exc:
+            log.error("Torsdagsbar: kunne ikke sende årsopsummeringen: %s", exc)
+            return None
+        log.info("Torsdagsbar: årsopsummering for %d sendt.", year)
+        return year
+
     async def send_summary(self, bar_date: date, force: bool = False) -> bool:
         """Send (eller gensend) fredagsopsummeringen for en torsdagsbar.
 
@@ -492,17 +565,8 @@ class TorsdagsbarModule:
             if already and not force:
                 return False
 
-            channel = self.client.get_channel(self.config.summary_channel_id)
+            channel = await self._summary_channel()
             if channel is None:
-                try:
-                    channel = await self.client.fetch_channel(self.config.summary_channel_id)
-                except discord.HTTPException as exc:
-                    log.error("Torsdagsbar: kunne ikke finde opsummeringskanalen %s: %s",
-                              self.config.summary_channel_id, exc)
-                    return False
-            if not isinstance(channel, (discord.TextChannel, discord.Thread)):
-                log.error("Torsdagsbar: opsummeringskanalen %s er ikke en tekstkanal.",
-                          self.config.summary_channel_id)
                 return False
 
             engine = await self.build_engine()

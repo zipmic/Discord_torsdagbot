@@ -11,7 +11,7 @@ from typing import Callable, Optional
 import discord
 from zoneinfo import ZoneInfo
 
-from .awards import AwardTally, Badge, NightAwards
+from .awards import AwardTally, Badge, NightAwards, YearReview
 from .stats import Engine, LeaderboardRow, NightBoardRow, NightSummary, UserStats
 
 # Navneopslag: giver et brugervenligt navn ud fra et bruger-ID.
@@ -747,4 +747,106 @@ def quotes_embed(
     embed.set_footer(
         text=f"Torsdagsbar · {len(quotes)} citat(er) · Side {page + 1}/{pages}"
     )
+    return embed
+
+
+# ---------------------------------------------------------------------------
+# 🎆 Årsopsummering
+# ---------------------------------------------------------------------------
+MEDALJER = ["🥇", "🥈", "🥉"]
+
+
+def _kort_dato(bar_date: str) -> str:
+    """'torsdag den 14. maj' – året står allerede i overskriften."""
+    d = date.fromisoformat(bar_date)
+    return f"{UGEDAGE[d.weekday()]} den {d.day}. {MÅNEDER[d.month - 1]}"
+
+
+def year_review_embed(review: YearReview, name_of: NameResolver) -> discord.Embed:
+    """Årets endelige resultater som én embed."""
+    embed = discord.Embed(
+        title=f"🎆 Torsdagsbarens år {review.year}",
+        colour=FARVE,
+    )
+    embed.set_footer(
+        text=f"Torsdagsbar · {review.year} er gemt – se det igen med år:{review.year}"
+    )
+    if not review.nights:
+        embed.description = f"Ingen torsdagsbarer registreret i {review.year}."
+        return embed
+
+    tal = "torsdagsbar" if review.nights == 1 else "torsdagsbarer"
+    deltagere = "deltager" if review.participants == 1 else "deltagere"
+    beskrivelse = (
+        f"**{review.nights} {tal}** · {review.participants} {deltagere} · "
+        f"{fmt_duration(review.total_seconds)} i alt"
+    )
+    if review.cancelled:
+        beskrivelse += f" · {review.cancelled} aflyst"
+    embed.description = beskrivelse + "\n\nTak for i år – vi ses i baren igen til næste år! 🍻"
+
+    if review.top_average:
+        linjer = []
+        for i, row in enumerate(review.top_average):
+            plads = MEDALJER[i] if i < len(MEDALJER) else f"**{i + 1}.**"
+            gange = "torsdagsbar" if row.nights == 1 else "torsdagsbarer"
+            linjer.append(
+                f"{plads} {name_of(row.user_id)} — {fmt_duration(row.average_seconds, kort=True)}"
+                f" pr. gang · {row.nights} {gange}"
+            )
+        embed.add_field(name="🏆 Årets leaderboard (gennemsnit)", value="\n".join(linjer), inline=False)
+
+    if review.most_time:
+        embed.add_field(
+            name="⏱️ Mest samlet tid",
+            value=f"{_names([r.user_id for r in review.most_time], name_of)} — "
+                  f"{fmt_duration(review.most_time[0].total_seconds)}",
+            inline=True,
+        )
+    if review.most_nights:
+        embed.add_field(
+            name="🍻 Flest torsdagsbarer",
+            value=f"{_names([r.user_id for r in review.most_nights], name_of)} — "
+                  f"{review.most_nights[0].nights} "
+                  f"{'torsdagsbar' if review.most_nights[0].nights == 1 else 'torsdagsbarer'}",
+            inline=True,
+        )
+
+    if review.best_night is not None:
+        bn = review.best_night
+        embed.add_field(
+            name="🌟 Årets bedste aften",
+            value=f"{_kort_dato(bn.bar_date).capitalize()} — {fmt_duration(bn.total_seconds)} "
+                  f"samlet · {bn.participant_count} deltagere",
+            inline=False,
+        )
+    if review.most_participants:
+        datoer = ", ".join(_kort_dato(d) for d in review.most_participants_dates)
+        embed.add_field(
+            name="👥 Flest deltagere på én aften",
+            value=f"{review.most_participants} ({datoer})",
+            inline=False,
+        )
+    if review.longest_night_seconds and review.longest_night_holders:
+        holdere = ", ".join(
+            f"{name_of(uid)} ({_kort_dato(d)})" for uid, d in review.longest_night_holders
+        )
+        embed.add_field(
+            name="🏃 Længste aften for én person",
+            value=f"{holdere} — {fmt_duration(review.longest_night_seconds)}",
+            inline=False,
+        )
+
+    titel_linjer = [
+        f"{emoji} {navn}: {_names(vindere, name_of)} ({antal} {'gang' if antal == 1 else 'gange'})"
+        for emoji, navn, vindere, antal in review.title_leaders
+    ]
+    if review.reliable is not None:
+        vindere, holdt, lovet = review.reliable
+        titel_linjer.append(
+            f"🎯 Mest pålidelig: {_names(vindere, name_of)} "
+            f"(holdt {holdt}/{lovet}, {holdt / lovet * 100:.0f} %)"
+        )
+    if titel_linjer:
+        embed.add_field(name="🏅 Årets titler", value="\n".join(titel_linjer), inline=False)
     return embed

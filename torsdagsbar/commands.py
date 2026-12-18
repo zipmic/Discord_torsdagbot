@@ -386,6 +386,37 @@ def build_group(module) -> app_commands.Group:
                 embed=embed, ephemeral=True,
             )
 
+    # ---------------------------------------------------- årsafslutning (admin)
+    @group.command(
+        name="årsafslutning",
+        description="(Admin) Vis eller send årets endelige resultater.",
+    )
+    @app_commands.describe(
+        år="Hvilket år? (udelad = i år, eller sidste år hvis der ikke har været bar endnu)",
+        send="Send den i opsummeringskanalen?",
+    )
+    async def årsafslutning_cmd(
+        interaction: discord.Interaction,
+        år: Optional[app_commands.Range[int, MIN_ÅR, 2100]] = None,
+        send: bool = False,
+    ) -> None:
+        if not await deny_if_not_admin(interaction):
+            return
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        if send:
+            sendt_år = await module.send_year_review(år)
+            besked = (f"✅ Årsopsummeringen for {sendt_år} blev sendt i opsummeringskanalen."
+                      if sendt_år is not None
+                      else "❌ Kunne ikke sende årsopsummeringen – tjek loggen.")
+            await interaction.followup.send(besked, ephemeral=True)
+            return
+        vist_år, embed = await module.build_year_review(år)
+        await interaction.followup.send(
+            content=(f"Forhåndsvisning af {vist_år} (kun dig). "
+                     "Brug `send:True` for at sende den i opsummeringskanalen."),
+            embed=embed, ephemeral=True,
+        )
+
     # -------------------------------------------------------- korriger (admin)
     @group.command(name="korriger", description="(Admin) Ret en brugers deltagelsestid for en dato.")
     @app_commands.describe(

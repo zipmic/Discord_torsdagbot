@@ -21,7 +21,7 @@ from typing import Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from .period import Schedule
-from .stats import Engine
+from .stats import Engine, LeaderboardRow, NightBoardRow
 from .votes import VoteOption, find_option, promise_window
 
 
@@ -291,6 +291,42 @@ def compute_night_awards(
     return awards
 
 
+def _count_night(
+    tally: AwardTally,
+    user_id: int,
+    awards: NightAwards,
+    votes: dict[int, str],
+    options: Sequence[VoteOption],
+) -> None:
+    """Læg én aftens titler for en bruger oveni brugerens tæller."""
+    if user_id in awards.kings:
+        tally.king += 1
+    if any(uid == user_id for uid, _ in awards.marathon):
+        tally.marathon += 1
+    if user_id in awards.early_birds:
+        tally.early_bird += 1
+    if user_id in awards.closers:
+        tally.closer += 1
+    if user_id in awards.speedrun:
+        tally.speedrun += 1
+    if user_id in awards.surprises:
+        tally.surprise += 1
+    if any(uid == user_id for uid, _ in awards.big_words):
+        tally.big_words += 1
+    if any(uid == user_id for uid, _ in awards.slow_starters):
+        tally.slow_starter += 1
+    if user_id in awards.waiting:
+        tally.waiting += 1
+
+    # 🎯-statistikken: alle aftener hvor brugeren afgav et løfte.
+    option_key = votes.get(user_id)
+    option = find_option(options, option_key) if option_key else None
+    if option is not None and not option.absent and option.promise_start is not None:
+        tally.promised += 1
+        if user_id in awards.kept_promise:
+            tally.kept += 1
+
+
 def tally_for_user(
     engine: Engine,
     user_id: int,
@@ -306,38 +342,126 @@ def tally_for_user(
     for bar_date in engine.dates_in_period(start, end):
         votes = votes_by_night.get(bar_date, {})
         awards = compute_night_awards(engine, bar_date, votes, options, schedule, rules)
-
-        if user_id in awards.kings:
-            tally.king += 1
-        if any(uid == user_id for uid, _ in awards.marathon):
-            tally.marathon += 1
-        if user_id in awards.early_birds:
-            tally.early_bird += 1
-        if user_id in awards.closers:
-            tally.closer += 1
-        if user_id in awards.speedrun:
-            tally.speedrun += 1
-        if user_id in awards.surprises:
-            tally.surprise += 1
-        if any(uid == user_id for uid, _ in awards.big_words):
-            tally.big_words += 1
-        if any(uid == user_id for uid, _ in awards.slow_starters):
-            tally.slow_starter += 1
-        if user_id in awards.waiting:
-            tally.waiting += 1
-
-        # 🎯-statistikken: alle aftener hvor brugeren afgav et løfte.
-        option_key = votes.get(user_id)
-        option = find_option(options, option_key) if option_key else None
-        if option is not None and not option.absent and option.promise_start is not None:
-            tally.promised += 1
-            if user_id in awards.kept_promise:
-                tally.kept += 1
+        _count_night(tally, user_id, awards, votes, options)
 
     # Ventetiden tælles over ALLE aftener i perioden – også dem hvor brugeren
     # sad helt alene, og natten derfor ikke blev en tællende torsdagsbar.
     tally.alone_seconds = engine.alone_seconds(user_id, start, end)
     return tally
+
+
+# ---------------------------------------------------------------------------
+# 🎆 Årsopsummering
+# ---------------------------------------------------------------------------
+# Titlerne, der kåres for flest gange i løbet af året: (emoji, navn, felt i AwardTally).
+YEAR_TITLES: tuple[tuple[str, str, str], ...] = (
+    ("👑", "Aftenens konge", "king"),
+    ("🐦", "Early Bird", "early_bird"),
+    ("🦉", "Lukkede baren", "closer"),
+    ("🏃", "Marathonmand", "marathon"),
+    ("⏳", "Waiting for players...", "waiting"),
+)
+
+# Mindst så mange løfter for at kunne kåres som årets mest pålidelige.
+RELIABLE_MIN_PROMISES = 5
+
+
+@dataclass
+class YearReview:
+    """Et års endelige resultater til /torsdagsbar årsafslutning."""
+
+    year: int
+    nights: int = 0                      # tællende torsdagsbarer
+    cancelled: int = 0                   # aflyste torsdage
+    participants: int = 0
+    total_seconds: int = 0
+    top_average: list[LeaderboardRow] = field(default_factory=list)
+    most_time: list[LeaderboardRow] = field(default_factory=list)     # delt ved lige
+    most_nights: list[LeaderboardRow] = field(default_factory=list)   # delt ved lige
+    best_night: Optional[NightBoardRow] = None
+    most_participants: int = 0
+    most_participants_dates: list[str] = field(default_factory=list)
+    longest_night_seconds: int = 0
+    longest_night_holders: list[tuple[int, str]] = field(default_factory=list)
+    # (emoji, titel, vindere, antal gange) – kun titler, nogen faktisk har vundet.
+    title_leaders: list[tuple[str, str, list[int], int]] = field(default_factory=list)
+    # 🎯 Mest pålidelig: (vindere, holdt, lovet) – højeste andel holdte løfter.
+    reliable: Optional[tuple[list[int], int, int]] = None
+
+
+def _top_rows(rows: list[LeaderboardRow], value) -> list[LeaderboardRow]:
+    """Alle rækker, der deler den højeste værdi."""
+    if not rows:
+        return []
+    best = max(value(r) for r in rows)
+    if best <= 0:
+        return []
+    return [r for r in rows if value(r) == best]
+
+
+def compute_year_review(
+    engine: Engine,
+    year: int,
+    votes_by_night: dict[str, dict[int, str]],
+    options: Sequence[VoteOption],
+    schedule: Schedule,
+    rules: AwardRules = AwardRules(),
+    top_n: int = 5,
+) -> YearReview:
+    """Saml et kalenderårs endelige resultater."""
+    start, end = f"{year}-01-01", f"{year}-12-31"
+    review = YearReview(year=year)
+    review.cancelled = sum(1 for d in engine.cancelled if start <= d <= end)
+
+    dates = engine.dates_in_period(start, end)
+    review.nights = len(dates)
+    if not dates:
+        return review
+
+    review.top_average = engine.leaderboard("gennemsnit", start, end, limit=top_n)
+    alle = engine.leaderboard("tid", start, end, limit=None)
+    review.participants = len(alle)
+    review.total_seconds = sum(r.total_seconds for r in alle)
+    review.most_time = _top_rows(alle, lambda r: r.total_seconds)
+    review.most_nights = _top_rows(alle, lambda r: r.nights)
+
+    bedste = engine.night_leaderboard(start, end, limit=1)
+    review.best_night = bedste[0] if bedste else None
+
+    rec = engine.records(start, end)
+    review.most_participants = rec["most_participants"]["count"]
+    review.most_participants_dates = list(rec["most_participants"]["dates"])
+    review.longest_night_seconds = rec["longest_night_total"]["seconds"]
+    review.longest_night_holders = list(rec["longest_night_total"]["holders"])
+
+    # Titler: beregn hver aftens titler én gang og fordel dem på deltagerne.
+    tallies = {r.user_id: AwardTally() for r in alle}
+    for bar_date in dates:
+        votes = votes_by_night.get(bar_date, {})
+        awards = compute_night_awards(engine, bar_date, votes, options, schedule, rules)
+        for uid, tally in tallies.items():
+            _count_night(tally, uid, awards, votes, options)
+
+    for emoji, navn, felt in YEAR_TITLES:
+        counts = {uid: getattr(t, felt) for uid, t in tallies.items()}
+        vindere, antal = _max_holders(counts)
+        if antal > 0:
+            review.title_leaders.append((emoji, navn, vindere, antal))
+
+    kandidater = {
+        uid: t for uid, t in tallies.items() if t.promised >= RELIABLE_MIN_PROMISES
+    }
+    if kandidater:
+        # Højeste andel først; ved lige andel vinder den med flest holdte løfter.
+        def nøgle(t: AwardTally) -> tuple[float, int]:
+            return (t.kept / t.promised, t.kept)
+
+        bedst = max(nøgle(t) for t in kandidater.values())
+        vindere = sorted(uid for uid, t in kandidater.items() if nøgle(t) == bedst)
+        if bedst[1] > 0:
+            første = kandidater[vindere[0]]
+            review.reliable = (vindere, første.kept, første.promised)
+    return review
 
 
 # ---------------------------------------------------------------------------
