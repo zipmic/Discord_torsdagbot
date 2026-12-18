@@ -375,7 +375,7 @@ class YearReview:
     cancelled: int = 0                   # aflyste torsdage
     participants: int = 0
     total_seconds: int = 0
-    top_total: list[LeaderboardRow] = field(default_factory=list)     # hovedlisten
+    top_total: list[LeaderboardRow] = field(default_factory=list)     # hovedlisten (alle)
     top_average: list[LeaderboardRow] = field(default_factory=list)
     most_time: list[LeaderboardRow] = field(default_factory=list)     # delt ved lige
     most_nights: list[LeaderboardRow] = field(default_factory=list)   # delt ved lige
@@ -407,9 +407,9 @@ def compute_year_review(
     options: Sequence[VoteOption],
     schedule: Schedule,
     rules: AwardRules = AwardRules(),
-    top_n: int = 5,
+    top_n: Optional[int] = None,
 ) -> YearReview:
-    """Saml et kalenderårs endelige resultater."""
+    """Saml et kalenderårs endelige resultater. top_n=None viser alle deltagere."""
     start, end = f"{year}-01-01", f"{year}-12-31"
     review = YearReview(year=year)
     review.cancelled = sum(1 for d in engine.cancelled if start <= d <= end)

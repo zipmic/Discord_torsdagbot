@@ -762,6 +762,18 @@ def _kort_dato(bar_date: str) -> str:
     return f"{UGEDAGE[d.weekday()]} den {d.day}. {MÅNEDER[d.month - 1]}"
 
 
+def _liste_felt(linjer: list[str], grænse: int = 1024) -> str:
+    """Saml linjer til et embed-felt; afkort med "… og N flere" hvis Discords grænse nås."""
+    tekst = "\n".join(linjer)
+    if len(tekst) <= grænse:
+        return tekst
+    for antal in range(len(linjer) - 1, 0, -1):
+        tekst = "\n".join(linjer[:antal]) + f"\n… og {len(linjer) - antal} flere"
+        if len(tekst) <= grænse:
+            return tekst
+    return linjer[0][:grænse]
+
+
 def year_review_embed(review: YearReview, name_of: NameResolver) -> discord.Embed:
     """Årets endelige resultater som én embed."""
     embed = discord.Embed(
@@ -796,7 +808,7 @@ def year_review_embed(review: YearReview, name_of: NameResolver) -> discord.Embe
                 f"{plads} {name_of(row.user_id)} — **{fmt_duration(row.total_seconds, kort=True)}**"
                 f" · {_gange(row.nights)}"
             )
-        embed.add_field(name="🏆 Årets leaderboard (samlet tid)", value="\n".join(linjer), inline=False)
+        embed.add_field(name="🏆 Årets leaderboard (samlet tid)", value=_liste_felt(linjer), inline=False)
 
     if review.top_average:
         linjer = []
@@ -805,7 +817,7 @@ def year_review_embed(review: YearReview, name_of: NameResolver) -> discord.Embe
                 f"**{i + 1}.** {name_of(row.user_id)} — {fmt_duration(row.average_seconds, kort=True)}"
                 f" pr. gang · {_gange(row.nights)}"
             )
-        embed.add_field(name="📊 Bedste gennemsnit", value="\n".join(linjer), inline=False)
+        embed.add_field(name="📊 Bedste gennemsnit", value=_liste_felt(linjer), inline=False)
 
     if review.most_nights:
         embed.add_field(

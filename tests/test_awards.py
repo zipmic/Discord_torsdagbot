@@ -856,6 +856,17 @@ async def test_year_review():
                   felter["📊 Bedste gennemsnit"].startswith("**1.** U1")
                   and "pr. gang" in felter["📊 Bedste gennemsnit"])
             navne = [f.name for f in embed.fields]
+            check("alle 3 deltagere står på begge lister",
+                  len(r.top_total) == 3 and len(r.top_average) == 3
+                  and felter["🏆 Årets leaderboard (samlet tid)"].count("\n") == 2
+                  and felter["📊 Bedste gennemsnit"].count("\n") == 2)
+            from torsdagsbar.formatting import _liste_felt
+            lange = [f"**{i}.** {'x' * 90}" for i in range(1, 31)]
+            afkortet = _liste_felt(lange)
+            check("meget lange lister afkortes under Discords grænse",
+                  len(afkortet) <= 1024 and afkortet.endswith("flere"))
+            ni = [f"🥇 Navn{i} — **55t 19m** · 19 torsdagsbarer" for i in range(9)]
+            check("9 deltagere passer uden afkortning", _liste_felt(ni) == "\n".join(ni))
             check("samlet tid står før gennemsnit",
                   navne.index("🏆 Årets leaderboard (samlet tid)") < navne.index("📊 Bedste gennemsnit"))
             check("bedste aften vises", "14. maj" in felter["🌟 Årets bedste aften"])
