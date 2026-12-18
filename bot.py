@@ -1320,6 +1320,18 @@ class TorsdagBot(discord.Client):
             if now < planlagt:
                 return  # Endnu ikke tid.
 
+            # Er ugens torsdag aflyst (/torsdagsbar aflys), sendes ingen afstemning.
+            aflyst = await self._cancelled_bar_date(now)
+            if aflyst is not None:
+                log.info(
+                    "Afstemningen for %s springes over: torsdagsbaren %s er aflyst.",
+                    i_dag, aflyst.isoformat(),
+                )
+                async with self._state_lock:
+                    self.state.mark_poll_done(now.date(), status="skipped_cancelled")
+                    await self.state.save_async()
+                return
+
             forsinkelse = now - planlagt
             if forsinkelse > timedelta(hours=self.config.catch_up_hours):
                 log.warning(
@@ -1374,6 +1386,21 @@ class TorsdagBot(discord.Client):
         except Exception:
             # Loopet må aldrig dø – ellers stopper den ugentlige afstemning.
             log.exception("Uventet fejl i planlæggeren")
+
+    async def _cancelled_bar_date(self, now: datetime) -> Optional[date]:
+        """Den aflyste torsdag, en afstemning sendt nu ville handle om – ellers None.
+
+        En fejl i opslaget må aldrig stoppe afstemningen, så den sendes hellere
+        som normalt end slet ikke.
+        """
+        if self.torsdagsbar is None:
+            return None
+        try:
+            return await self.torsdagsbar.cancelled_poll_bar_date(now)
+        except Exception:
+            log.warning("Kunne ikke tjekke om torsdagen er aflyst – sender afstemningen som normalt.",
+                        exc_info=True)
+            return None
 
     @scheduler_loop.before_loop
     async def before_scheduler(self) -> None:

@@ -779,6 +779,135 @@ def test_all_submodules_eagerly_imported():
           not manglende)
 
 
+async def test_year_review():
+    print("\n== 🎆 Årsopsummering og aflyste uger ==")
+    from torsdagsbar.module import TorsdagsbarModule
+    from torsdagsbar.commands import build_group
+    import torsdagsbar.module as M
+
+    with tempfile.TemporaryDirectory() as d:
+        dbpath = Path(d) / "t.db"
+        cfg = TorsdagsbarConfig(enabled=True, server_id=1, voice_channel_ids=[2],
+                                summary_channel_id=3, schedule=SCHEDULE, db_path=dbpath)
+        db = Database(dbpath)
+        sendt = []
+
+        class FakeText:
+            async def send(self, **kw): sendt.append(kw)
+
+        class C:
+            def get_channel(self, i): return FakeText()
+            def get_guild(self, i): return None
+
+        orig = M.discord.TextChannel
+        M.discord.TextChannel = FakeText  # så isinstance(kanal, TextChannel) er sand
+        try:
+            mod = TorsdagsbarModule(C(), cfg, db, vote_options=OPTIONS)
+
+            def sess(uid, day, jh, lh, år=2026, måned=5):
+                j = datetime(år, måned, day, jh, 0, tzinfo=TZ)
+                slut = datetime(år, måned, day, lh, 0, tzinfo=TZ)
+                db.add_manual_session(uid, f"U{uid}", date(år, måned, day), j, slut)
+
+            # 7/5: U1 19-23 (4t, alene efter 21 tæller efter 20:00), U2 19-21 (2t)
+            sess(1, 7, 19, 23); sess(2, 7, 19, 21)
+            # 14/5: U1 2t, U2 2t, U3 3t = årets bedste aften (7t, 3 deltagere)
+            sess(1, 14, 20, 22); sess(2, 14, 20, 22); sess(3, 14, 20, 23)
+            # 21/5: U2 og U3 1t hver – delt konge
+            sess(2, 21, 20, 21); sess(3, 21, 20, 21)
+            # 2025 må ikke tælle med i 2026
+            sess(1, 15, 19, 23, år=2025)
+            db.set_cancelled(date(2026, 12, 24), True, "juleaften")
+            db.set_cancelled(date(2026, 12, 31), True, "nytårsaften")
+
+            engine = await mod.build_engine()
+            from torsdagsbar.awards import compute_year_review
+            r = compute_year_review(engine, 2026, {}, OPTIONS, SCHEDULE, mod.award_rules)
+            check("3 tællende torsdagsbarer i 2026", r.nights == 3)
+            check("2 aflyste torsdage", r.cancelled == 2)
+            check("3 deltagere", r.participants == 3)
+            check("samlet tid 15t (2025 tæller ikke med)", r.total_seconds == 15 * 3600)
+            check("mest samlet tid = U1 (6t)", [x.user_id for x in r.most_time] == [1])
+            check("flest torsdagsbarer = U2 (3)", [x.user_id for x in r.most_nights] == [2])
+            check("leaderboard efter gennemsnit: U1, U3, U2",
+                  [x.user_id for x in r.top_average] == [1, 3, 2])
+            check("årets bedste aften = 14/5", r.best_night.bar_date == "2026-05-14")
+            check("flest deltagere = 3 (14/5)",
+                  (r.most_participants, r.most_participants_dates) == (3, ["2026-05-14"]))
+            check("længste aften = U1 4t (7/5)",
+                  (r.longest_night_seconds, r.longest_night_holders) == (4 * 3600, [(1, "2026-05-07")]))
+            konger = {navn: (v, n) for _, navn, v, n in r.title_leaders}
+            check("flest kongetitler = U3 (2 gange)", konger.get("Aftenens konge") == ([3], 2))
+            check("ingen 🎯 uden nok løfter", r.reliable is None)
+
+            mod.name_of = lambda uid: f"U{uid}"
+            _, embed = await mod.build_year_review(2026)
+            felter = {f.name: f.value for f in embed.fields}
+            check("embed-titel nævner 2026", "2026" in embed.title)
+            check("beskrivelsen nævner 3 torsdagsbarer og 2 aflyst",
+                  "3 torsdagsbarer" in embed.description and "2 aflyst" in embed.description)
+            check("leaderboard-feltet har medaljer",
+                  felter["🏆 Årets leaderboard (gennemsnit)"].startswith("🥇 U1"))
+            check("bedste aften vises", "14. maj" in felter["🌟 Årets bedste aften"])
+            check("flest torsdagsbarer vises med enhed",
+                  felter["🍻 Flest torsdagsbarer"] == "U2 — 3 torsdagsbarer")
+            check("titler vises", "👑 Aftenens konge: U3 (2 gange)" in felter["🏅 Årets titler"])
+            check("footer fortæller hvordan året slås op igen", "år:2026" in embed.footer.text)
+            check("inden for Discords grænser",
+                  len(embed) <= 6000 and len(embed.fields) <= 25
+                  and all(len(f.value) <= 1024 for f in embed.fields))
+
+            _, tom = await mod.build_year_review(2024)
+            check("tomt år giver venlig besked", "Ingen torsdagsbarer" in tom.description)
+
+            # Standardåret: i år – eller sidste år i starten af januar.
+            mod.tracker.now = lambda: datetime(2026, 12, 18, 12, 0, tzinfo=TZ)
+            check("18/12-2026: standard er 2026", mod.default_review_year(engine) == 2026)
+            mod.tracker.now = lambda: datetime(2027, 1, 2, 12, 0, tzinfo=TZ)
+            check("2/1-2027: standard er stadig 2026", mod.default_review_year(engine) == 2026)
+
+            # Kommandoen: forhåndsvisning (kun admin) og send:True.
+            mod.tracker.now = lambda: datetime(2026, 12, 18, 12, 0, tzinfo=TZ)
+            mod.is_admin = lambda interaction: True
+            svar = []
+
+            class Resp:
+                async def defer(self, **kw): pass
+                async def send_message(self, *a, **kw): svar.append(kw)
+
+            class Follow:
+                async def send(self, content=None, **kw): svar.append({"content": content, **kw})
+
+            class It:
+                response = Resp()
+                followup = Follow()
+
+            cmd = build_group(mod).get_command("årsafslutning")
+            await cmd.callback(It(), år=None, send=False)
+            check("forhåndsvisning er kun for admin selv",
+                  svar[-1].get("ephemeral") is True and svar[-1]["embed"].title.endswith("2026"))
+            check("forhåndsvisning sender intet i kanalen", sendt == [])
+            await cmd.callback(It(), år=None, send=True)
+            check("send:True poster i opsummeringskanalen",
+                  len(sendt) == 1 and "2026" in sendt[0]["embed"].title)
+            check("admin får en privat bekræftelse",
+                  "✅" in (svar[-1]["content"] or "") and svar[-1].get("ephemeral") is True)
+
+            # Aflyste uger: afstemningen skal springes over.
+            torsdag_24 = datetime(2026, 12, 24, 15, 0, tzinfo=TZ)
+            tirsdag_29 = datetime(2026, 12, 29, 15, 0, tzinfo=TZ)  # handler om 31/12
+            torsdag_17 = datetime(2026, 12, 17, 15, 0, tzinfo=TZ)
+            check("24/12 er aflyst -> spring over",
+                  await mod.cancelled_poll_bar_date(torsdag_24) == date(2026, 12, 24))
+            check("afstemning tirsdag 29/12 handler om aflyste 31/12",
+                  await mod.cancelled_poll_bar_date(tirsdag_29) == date(2026, 12, 31))
+            check("17/12 er ikke aflyst -> send som normalt",
+                  await mod.cancelled_poll_bar_date(torsdag_17) is None)
+        finally:
+            M.discord.TextChannel = orig
+            db.close()
+
+
 async def main():
     test_all_submodules_eagerly_imported()
     test_king_and_marathon()
@@ -801,6 +930,7 @@ async def main():
     await test_late_notices()
     await test_vote_sync()
     await test_quotes_and_profile()
+    await test_year_review()
     print("\nALLE AWARDS-TESTS BESTÅET ✅")
 
 

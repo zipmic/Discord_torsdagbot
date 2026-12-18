@@ -584,14 +584,17 @@ Statistikken er opdelt pr. kalenderår, og **standardvisningen er indeværende �
 
 **Streaks løber videre hen over nytår**, da en streak handler om torsdage i træk — ikke om kalenderåret.
 
+Der sendes ingen automatisk besked ved nytår. Vil I fejre året, kan en admin poste årets resultater med `/torsdagsbar årsafslutning send:True` — fx når årets sidste torsdagsbar er overstået, og resten af december er aflyst.
+
 **Kun for administratorer** (kræver **Administrer server** eller den valgte rolle):
 
 | Kommando | Hvad den gør |
 |---|---|
 | `/torsdagsbar status` | Registreringens og databasens status + hvornår næste opsummering sendes. |
 | `/torsdagsbar opsummering dato:ÅÅÅÅ-MM-DD [gensend]` | Forhåndsvis (kun dig) eller gensend en opsummering for en tidligere torsdagsbar. |
+| `/torsdagsbar årsafslutning [år] [send]` | 🎆 Årets endelige resultater: leaderboard (gennemsnit), mest samlet tid, flest torsdagsbarer, årets bedste aften, rekorder og årets titler. Forhåndsvises kun for dig; `send:True` poster den i opsummeringskanalen. Uden `år` bruges i år – eller sidste år, hvis der endnu ikke har været bar i år. |
 | `/torsdagsbar korriger bruger dato handling minutter` | Tilføj tid, sæt samlet tid, eller nulstil rettelser for en bruger (hvis botten var offline eller registrerede forkert). |
-| `/torsdagsbar aflys dato:ÅÅÅÅ-MM-DD [fortryd]` | Markér en torsdag som aflyst/ikke-statistikgivende – bryder ikke streaks. `fortryd:True` ophæver aflysningen. |
+| `/torsdagsbar aflys dato:ÅÅÅÅ-MM-DD [fortryd]` | Markér en torsdag som aflyst/ikke-statistikgivende – bryder ikke streaks, og ugens afstemning sendes **ikke**. `fortryd:True` ophæver aflysningen. |
 | `/torsdagsbar genberegn` | Genberegner al statistik, streaks og rekorder ud fra de gemte sessioner. |
 
 ### 🍻 Fredagsopsummeringen og aftenens titler
